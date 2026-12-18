@@ -6,8 +6,9 @@ a room ID and accepts or rejects calls. The other is the **Client**: it finds th
 joins and calls. Audio and video go directly between the phones over WebRTC.
 
 * UI: React Native 0.88 (new architecture) + TypeScript
-* Native: Kotlin. I implemented the signaling server and client, NSD discovery, the WebRTC integration, camera,
-  audio and the foreground service natively, and exposed them through one TurboModule and one native view.
+* Native: Kotlin, as the assignment requires. I implemented the signaling server and client, NSD discovery, the
+  WebRTC integration, camera, audio and the foreground service in Kotlin, and exposed them to React Native through
+  one TurboModule (native methods and events) and one native view.
 * Architecture, signaling and reconnection diagrams: [docs/architecture.md](docs/architecture.md)
 
 ## Requirements
@@ -168,8 +169,8 @@ Video is rendered by `<RTCVideoView streamKind="local" | "remote" mirror />` (`s
 
 ## Known limitations and unresolved issues
 
-* **Same subnet only.** The app uses only host ICE candidates (no STUN/TURN, so it works fully offline), so both
-  phones must reach each other directly. Networks with client isolation (many public, hotel and corporate Wi-Fi) block this.
+* **Same subnet only.** As the assignment specifies for the local network demonstration, the app uses no STUN or
+  TURN server, only host ICE candidates. Both phones must therefore reach each other directly. Networks with client isolation (many public, hotel and corporate Wi-Fi) block this.
 * **Discovery depends on mDNS.** Some routers drop it; typing the IP always works.
 * **Emulators.** Two emulators can't discover or reach each other (each sits behind its own NAT). An emulator
   can join a phone's Host by IP for signaling, but media between them is not guaranteed.
@@ -189,8 +190,7 @@ Video is rendered by `<RTCVideoView streamKind="local" | "remote" mirror />` (`s
 * **NSD:** uses `resolveService`, which is deprecated on API 34+ but still works. I left a note in `NsdHelper.kt`
   to move to `registerServiceInfoCallback` once minSdk reaches 34.
 * **Release signing:** the APK is signed with the debug keystore.
-* **No automated tests yet.** For this version I put the time into the native implementation and checked
-  behaviour by hand. I tested the signaling protocol, reconnection, discovery fallbacks and the Host side of call
+* **No automated tests yet.** I verified this version manually. I tested the signaling protocol, reconnection, discovery fallbacks and the Host side of call
   setup on an emulator, using small Python scripts as the other phone. Two-device media, background and
   network-loss behaviour need a run on two phones (see *Testing on two phones*).
 
