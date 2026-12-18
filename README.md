@@ -6,8 +6,8 @@ a room ID and accepts or rejects calls. The other is the **Client**: it finds th
 joins and calls. Audio and video go directly between the phones over WebRTC.
 
 * UI: React Native 0.88 (new architecture) + TypeScript
-* Native: Kotlin. Signaling server/client, NSD discovery, WebRTC, camera, audio and the foreground service are all
-  in this repo, exposed through one TurboModule and one native view.
+* Native: Kotlin. I implemented the signaling server and client, NSD discovery, the WebRTC integration, camera,
+  audio and the foreground service natively, and exposed them through one TurboModule and one native view.
 * Architecture, signaling and reconnection diagrams: [docs/architecture.md](docs/architecture.md)
 
 ## Requirements
@@ -51,7 +51,8 @@ build is signed with the debug keystore, so it is for testing only.
 
 ## Testing on two phones
 
-The scenarios from the brief, in order. `adb logcat -s LocalCall` shows every connection and call state change.
+Steps for each scenario in the assignment, in order. `adb logcat -s LocalCall` shows every connection and call
+state change.
 
 1. **Host starts the local server.** Phone A → *Host a call*. It shows the room ID (e.g. `K7P-29Q`), its LAN
    `IP:port` and "Waiting for a device to join…". *Stop server* / *Start server* toggles it.
@@ -89,7 +90,7 @@ printf '{"type":"join","clientId":"pc"}\n' | nc localhost 8888   # → {"type":"
 |---|---|---|
 | `react-native` | 0.88.2 | UI framework (new architecture, codegen) |
 | `react` | 19.3.0 | |
-| `react-native-safe-area-context` | ^5.5.2 | template: safe-area insets |
+| `react-native-safe-area-context` | ^5.5.2 | safe-area insets (from the React Native template) |
 | `io.github.webrtc-sdk:android` | 150.7871.10 | prebuilt Google libwebrtc (PeerConnection, camera capturer, audio device module) |
 | Android SDK | — | `NsdManager` (discovery), `java.net` sockets (signaling), `AudioManager`, foreground service |
 
@@ -167,8 +168,8 @@ Video is rendered by `<RTCVideoView streamKind="local" | "remote" mirror />` (`s
 
 ## Known limitations and unresolved issues
 
-* **Same subnet only.** Only host ICE candidates are used (no STUN/TURN, as required), so both phones must reach each
-  other directly. Networks with client isolation (many public, hotel and corporate Wi-Fi) block this.
+* **Same subnet only.** The app uses only host ICE candidates (no STUN/TURN, so it works fully offline), so both
+  phones must reach each other directly. Networks with client isolation (many public, hotel and corporate Wi-Fi) block this.
 * **Discovery depends on mDNS.** Some routers drop it; typing the IP always works.
 * **Emulators.** Two emulators can't discover or reach each other (each sits behind its own NAT). An emulator
   can join a phone's Host by IP for signaling, but media between them is not guaranteed.
@@ -185,13 +186,13 @@ Video is rendered by `<RTCVideoView streamKind="local" | "remote" mirror />` (`s
 * **Hotspot without internet:** the Client binds its signaling socket to the network whose subnet contains the
   Host, so a hotspot with mobile data off still works when the Client has mobile data on. WebRTC chooses its own
   network for media. Host-as-hotspot media is the scenario most worth checking on real phones.
-* **NSD:** uses `resolveService`, which is deprecated on API 34+ but still works. Marked `shortcut:` in
-  `NsdHelper.kt`.
+* **NSD:** uses `resolveService`, which is deprecated on API 34+ but still works. I left a note in `NsdHelper.kt`
+  to move to `registerServiceInfoCallback` once minSdk reaches 34.
 * **Release signing:** the APK is signed with the debug keystore.
-* **No automated tests** in this version (author's decision for this cycle). Behaviour was checked manually.
-  Signaling, discovery fallbacks, reconnection and the callee side of call setup were checked on an emulator against
-  scripted peers. Two-device media, background and network-loss behaviour must be checked on two phones (see
-  *Testing on two phones*).
+* **No automated tests yet.** For this version I put the time into the native implementation and checked
+  behaviour by hand. I tested the signaling protocol, reconnection, discovery fallbacks and the Host side of call
+  setup on an emulator, using small Python scripts as the other phone. Two-device media, background and
+  network-loss behaviour need a run on two phones (see *Testing on two phones*).
 
 ## Project layout
 

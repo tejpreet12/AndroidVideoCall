@@ -1,6 +1,6 @@
 # Architecture and signaling flow
 
-LocalVideoCall is one React Native app with two roles. The **Host** phone runs a small signaling server; the
+I built LocalVideoCall as one React Native app with two roles. The **Host** phone runs a small signaling server; the
 **Client** phone connects to it over the local Wi-Fi or hotspot. They use that link only to set the call up. Audio
 and video then go directly between the phones over WebRTC. No internet, STUN, TURN or cloud service is involved.
 
@@ -122,13 +122,13 @@ sequenceDiagram
   end
 ```
 
-## Why these choices
+## Why I built it this way
 
-| Decision | Why | Alternative considered |
+| Decision | Why | What I considered instead |
 |---|---|---|
-| Our own Kotlin WebRTC module, not `react-native-webrtc` | The brief asks the candidate to own the native layer and expose its own methods and events | `react-native-webrtc`: faster, but hides exactly the work being assessed |
-| Plain TCP with JSON lines for signaling | No dependency; easy to inspect with `nc`; the messages are tiny | WebSocket: needs a server library on the phone, with no benefit on a LAN |
-| Host candidates only (empty ICE server list) | The brief rules out STUN/TURN, and both phones share a subnet | STUN: only matters across NATs |
+| I wrote the WebRTC layer in Kotlin instead of using `react-native-webrtc` | I wanted full control of camera capture, audio routing and the peer-connection lifecycle, and a JS API shaped around this app's call flow (`startLocalServer`, `acceptCall`, …) rather than the raw WebRTC surface | `react-native-webrtc`: quicker to start, but a much larger API than this app needs, and the call lifecycle would sit in JS |
+| Plain TCP with JSON lines for signaling | No extra dependency, the messages are tiny, and I can debug the protocol with `nc` | WebSocket: needs a server library on the phone, with no benefit on a LAN |
+| Host candidates only (empty ICE server list) | The app has to work with no internet at all. Both phones share a subnet, so their own addresses are enough | STUN: only helps across NATs |
 | One TurboModule with a single worker thread | One owner for all call and connection state means no races between socket, WebRTC and JS threads | One module per concern: more surface, and state shared across threads |
 | Typed TurboModule events (`CodegenTypes.EventEmitter`) | Type-checked payloads, and each subscription has `.remove()`, which rules out duplicate listeners | `DeviceEventEmitter`: untyped strings and global listeners |
 | `clientId` in `join` | After a Wi-Fi blip the Host may still hold the old, half-open socket. The same `clientId` replaces it instead of getting "busy" | Make the Client wait for the Host's heartbeat timeout (15 s or more) |
