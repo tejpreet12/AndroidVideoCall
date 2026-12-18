@@ -4,11 +4,14 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.util.Log
 import com.facebook.react.bridge.Arguments
+import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.common.LifecycleState
 import com.localvideocall.NativeLocalCallSpec
 import com.localvideocall.discovery.NsdHelper
 import com.localvideocall.media.AudioController
+import com.localvideocall.media.CallService
 import com.localvideocall.media.CallSession
 import com.localvideocall.net.LocalIp
 import com.localvideocall.signaling.RoomId
@@ -18,13 +21,20 @@ import com.localvideocall.signaling.SignalingServer
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import org.webrtc.PeerConnection
 
 /**
  * The only class JS talks to. Every state change runs on [worker], so no locks are needed here; every method is a
  * silent no-op when its precondition isn't met (double taps, out-of-order calls).
  */
-class LocalCallModule(reactContext: ReactApplicationContext) : NativeLocalCallSpec(reactContext) {
+class LocalCallModule(reactContext: ReactApplicationContext) :
+  NativeLocalCallSpec(reactContext), LifecycleEventListener {
+
+  init {
+    reactContext.addLifecycleEventListener(this)
+  }
 
   private enum class Role { NONE, HOST, CLIENT }
 
@@ -47,6 +57,9 @@ class LocalCallModule(reactContext: ReactApplicationContext) : NativeLocalCallSp
   private var address: String? = null
   private var callState = "idle" // idle | calling | ringing | connecting | active
   private var call: CallSession? = null
+  private var linkUp = false // signaling: a client joined (Host) / we are joined (Client)
+  private var mediaDown = false // peer connection DISCONNECTED/FAILED during the call
+  private var lossTimer: ScheduledFuture<*>? = null
   private val audio by lazy {
     AudioController(reactApplicationContext) { interrupted -> onWorker { call?.setAudioInterrupted(interrupted) } }
   }
@@ -92,12 +105,15 @@ class LocalCallModule(reactContext: ReactApplicationContext) : NativeLocalCallSp
 
   private inner class ServerEvents(private val mySession: Int) : SignalingServer.Listener {
     override fun onClientJoined(rejoin: Boolean) = onWorker(mySession) {
-      emitConnection("connected")
+      linkUp = true
+      if (inCall()) reportCallLink() else emitConnection("connected")
     }
 
     override fun onClientLeft(reason: String) = onWorker(mySession) {
-      if (callState == "ringing") setCall("idle", "ended_remote")
-      emitConnection("waiting", reason = "client_left")
+      linkUp = false
+      if (callState == "ringing") setCall("idle", "connection_lost")
+      // During a call the client may come back (Wi-Fi blip): keep the call, give it the loss window.
+      if (inCall()) reportCallLink() else emitConnection("waiting", reason = "client_left")
     }
 
     override fun onSignal(signal: Signal) = onWorker(mySession) { handleSignal(signal) }
@@ -134,10 +150,22 @@ class LocalCallModule(reactContext: ReactApplicationContext) : NativeLocalCallSp
   private inner class ClientEvents(private val mySession: Int) : SignalingClient.Listener {
     override fun onConnected(roomId: String, reconnected: Boolean) = onWorker(mySession) {
       this@LocalCallModule.roomId = roomId
-      emitConnection("connected")
+      linkUp = true
+      if (inCall()) {
+        // Back on the network, possibly with a new address: renegotiate the media path.
+        if (reconnected && mediaDown) call?.restartIce()
+        reportCallLink()
+      } else {
+        emitConnection("connected")
+      }
     }
 
-    override fun onReconnecting() = onWorker(mySession) { emitConnection("reconnecting") }
+    override fun onReconnecting() = onWorker(mySession) {
+      linkUp = false
+      // The Host drops a ringing call when we vanish, so "Calling…" can't survive a lost link.
+      if (callState == "calling") setCall("idle", "connection_lost")
+      if (inCall()) reportCallLink() else emitConnection("reconnecting")
+    }
 
     override fun onDisconnected(reason: String) = onWorker(mySession) {
       endCallLocally("connection_lost")
@@ -228,14 +256,31 @@ class LocalCallModule(reactContext: ReactApplicationContext) : NativeLocalCallSp
       return false
     }
     audio.start()
+    // Keeps the mic alive in the background. Android won't start it from the background, so if the call began
+    // while we were hidden, onHostResume starts it instead.
+    if (reactApplicationContext.lifecycleState == LifecycleState.RESUMED) CallService.start(reactApplicationContext)
     setCall("connecting")
+    startLossTimer() // also bounds "Connecting…": no media within the window ends the call
     return true
   }
 
   private inner class CallEvents : CallSession.Listener {
     override fun onConnectionChange(state: PeerConnection.PeerConnectionState) {
       Log.i(TAG, "peer connection $state")
-      if (state == PeerConnection.PeerConnectionState.CONNECTED && callState == "connecting") setCall("active")
+      when (state) {
+        PeerConnection.PeerConnectionState.CONNECTED -> {
+          mediaDown = false
+          if (callState == "connecting") setCall("active")
+          reportCallLink()
+        }
+        PeerConnection.PeerConnectionState.DISCONNECTED, PeerConnection.PeerConnectionState.FAILED -> {
+          mediaDown = true
+          reportCallLink()
+          // The caller owns renegotiation; only worth trying while signaling still works.
+          if (role == Role.CLIENT && state == PeerConnection.PeerConnectionState.FAILED && linkUp) call?.restartIce()
+        }
+        else -> Unit
+      }
     }
 
     override fun onMediaState(micEnabled: Boolean, cameraEnabled: Boolean, frontCamera: Boolean, audioInterrupted: Boolean) {
@@ -253,7 +298,46 @@ class LocalCallModule(reactContext: ReactApplicationContext) : NativeLocalCallSp
   private fun teardownCall() {
     call?.dispose()
     call = null
+    cancelLossTimer()
+    mediaDown = false
+    CallService.stop(reactApplicationContext)
     audio.stop()
+  }
+
+  private fun inCall() = callState == "connecting" || callState == "active"
+
+  /** In a call the status is "connected" only when both signaling and media are up; otherwise the loss window runs. */
+  private fun reportCallLink() {
+    if (linkUp && !mediaDown) {
+      cancelLossTimer()
+      emitConnection("connected")
+    } else {
+      emitConnection("reconnecting")
+      startLossTimer()
+    }
+  }
+
+  private fun startLossTimer() {
+    if (lossTimer != null || worker.isShutdown) return
+    // Runs on the worker thread itself (single-threaded scheduler), so cancel and fire never race.
+    lossTimer = worker.schedule({ guarded(::onLossTimeout) }, LOSS_WINDOW_S, TimeUnit.SECONDS)
+  }
+
+  private fun cancelLossTimer() {
+    lossTimer?.cancel(false)
+    lossTimer = null
+  }
+
+  private fun onLossTimeout() {
+    lossTimer = null
+    if (!inCall()) return
+    Log.i(TAG, "call did not (re)connect within ${LOSS_WINDOW_S}s")
+    endCallLocally("connection_lost")
+    when (role) {
+      Role.HOST -> emitConnection(if (linkUp) "connected" else "waiting")
+      Role.CLIENT -> emitConnection(if (linkUp) "connected" else "reconnecting")
+      Role.NONE -> Unit
+    }
   }
 
   /** Ends any call in progress from our side (best-effort End to the peer). */
@@ -290,7 +374,19 @@ class LocalCallModule(reactContext: ReactApplicationContext) : NativeLocalCallSp
 
   // ---- Lifecycle ----
 
+  override fun onHostResume() = onWorker {
+    val ongoing = call ?: return@onWorker
+    ongoing.resumeCapture()
+    CallService.start(reactApplicationContext)
+    audio.regainFocus()
+  }
+
+  override fun onHostPause() = onWorker { call?.pauseCapture() }
+
+  override fun onHostDestroy() = Unit
+
   override fun invalidate() {
+    reactApplicationContext.removeLifecycleEventListener(this)
     onWorker {
       leaveCurrentRole()
       nsd.stopDiscovery()
@@ -311,19 +407,22 @@ class LocalCallModule(reactContext: ReactApplicationContext) : NativeLocalCallSp
     client = null
     if (role == Role.HOST) nsd.unregister()
     role = Role.NONE
+    linkUp = false
     roomId = null
     address = null
   }
 
   private fun onWorker(block: () -> Unit) {
     if (worker.isShutdown) return
-    worker.execute {
-      try {
-        block()
-      } catch (e: Exception) {
-        Log.e(TAG, "unexpected error", e)
-        emitError("E_INTERNAL", e.message ?: e.javaClass.simpleName)
-      }
+    worker.execute { guarded(block) }
+  }
+
+  private fun guarded(block: () -> Unit) {
+    try {
+      block()
+    } catch (e: Exception) {
+      Log.e(TAG, "unexpected error", e)
+      emitError("E_INTERNAL", e.message ?: e.javaClass.simpleName)
     }
   }
 
@@ -372,5 +471,6 @@ class LocalCallModule(reactContext: ReactApplicationContext) : NativeLocalCallSp
     const val NAME = NativeLocalCallSpec.NAME
     private const val TAG = "LocalCall"
     private const val PREFERRED_PORT = 8888
+    private const val LOSS_WINDOW_S = 30L
   }
 }
