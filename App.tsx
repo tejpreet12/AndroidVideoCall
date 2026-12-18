@@ -7,36 +7,39 @@ import { HostScreen } from './src/screens/HostScreen';
 import { IncomingCallScreen } from './src/screens/IncomingCallScreen';
 import { JoinScreen } from './src/screens/JoinScreen';
 import { StartScreen } from './src/screens/StartScreen';
-import { useLocalCall } from './src/state/useLocalCall';
+import { useCallStore } from './src/state/callStore';
+import { useNativeCallEvents } from './src/state/useNativeCallEvents';
 
 type Mode = 'start' | 'host' | 'join';
 
 function App() {
-  const { state, dispatch } = useLocalCall();
+  useNativeCallEvents();
+  const call = useCallStore(s => s.call);
+  const reset = useCallStore(s => s.reset);
   const [mode, setMode] = useState<Mode>('start');
 
   const leave = useCallback(() => {
     if (mode === 'host') NativeLocalCall.stopLocalServer();
     if (mode === 'join') NativeLocalCall.disconnect();
-    dispatch({ type: 'reset' });
+    reset();
     setMode('start');
-  }, [mode, dispatch]);
+  }, [mode, reset]);
 
-  const inCall = state.call === 'connecting' || state.call === 'active';
-  const ringing = mode === 'host' && state.call === 'ringing';
+  const inCall = call === 'connecting' || call === 'active';
+  const ringing = mode === 'host' && call === 'ringing';
 
   return (
     <SafeAreaProvider>
       <StatusBar barStyle="dark-content" />
       <SafeAreaView style={styles.root}>
         {inCall ? (
-          <CallScreen state={state} />
+          <CallScreen />
         ) : ringing ? (
           <IncomingCallScreen onAccept={() => NativeLocalCall.acceptCall()} onReject={() => NativeLocalCall.rejectCall()} />
         ) : mode === 'host' ? (
-          <HostScreen state={state} onLeave={leave} />
+          <HostScreen onLeave={leave} />
         ) : mode === 'join' ? (
-          <JoinScreen state={state} onLeave={leave} />
+          <JoinScreen onLeave={leave} />
         ) : (
           <StartScreen onHost={() => setMode('host')} onJoin={() => setMode('join')} />
         )}

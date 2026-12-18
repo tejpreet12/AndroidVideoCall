@@ -92,6 +92,7 @@ printf '{"type":"join","clientId":"pc"}\n' | nc localhost 8888   # → {"type":"
 | `react-native` | 0.88.2 | UI framework (new architecture, codegen) |
 | `react` | 19.3.0 | |
 | `react-native-safe-area-context` | ^5.5.2 | safe-area insets (from the React Native template) |
+| `zustand` | ^5.1.0 | app state: one store updated by the native events, read by the screens |
 | `io.github.webrtc-sdk:android` | 150.7871.10 | prebuilt Google libwebrtc (PeerConnection, camera capturer, audio device module) |
 | Android SDK | — | `NsdManager` (discovery), `java.net` sockets (signaling), `AudioManager`, foreground service |
 
@@ -168,7 +169,8 @@ Video is rendered by `<RTCVideoView streamKind="local" | "remote" mirror />` (`s
   hosting, joining and discovery. A JS reload (`invalidate`) does the same synchronously, before the module's
   worker thread stops.
 * The screen stays on while the call screen is shown, so the screen timeout can't pause the camera mid-call.
-* JS subscribes to each native event exactly once (`useLocalCall`), and every subscription is removed on unmount.
+* JS subscribes to each native event exactly once (`useNativeCallEvents`, used only in `App`), forwards it to the
+  Zustand store, and removes every subscription on unmount.
 
 ## Known limitations and unresolved issues
 
@@ -202,7 +204,7 @@ Video is rendered by `<RTCVideoView streamKind="local" | "remote" mirror />` (`s
 ```
 App.tsx                      screen switching
 specs/                       TurboModule + native view specs (codegen)
-src/state/                   callReducer, useLocalCall
+src/state/                   callStore (Zustand), useNativeCallEvents
 src/screens/, src/components/ UI
 android/app/src/main/java/com/localvideocall/
   call/        LocalCallModule (TurboModule), LocalCallPackage

@@ -1,15 +1,16 @@
 import React, { useEffect } from 'react';
 import { BackHandler, Button, Text, View } from 'react-native';
 import NativeLocalCall from '../../specs/NativeLocalCall';
-import { STATUS_LABEL, type State } from '../state/callReducer';
+import { STATUS_LABEL, useCallStore } from '../state/callStore';
 import { common } from './styles';
 
-type Props = { state: State; onLeave(): void };
+type Props = { onLeave(): void };
 
 // Errors also arrive as events (notice), so a rejected promise needs no extra handling here.
 const start = () => NativeLocalCall.startLocalServer().catch(() => undefined);
 
-export function HostScreen({ state, onLeave }: Props) {
+export function HostScreen({ onLeave }: Props) {
+  const state = useCallStore();
   useEffect(() => {
     start();
   }, []);

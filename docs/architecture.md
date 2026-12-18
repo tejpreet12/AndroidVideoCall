@@ -10,7 +10,8 @@ and video then go directly between the phones over WebRTC. No internet, STUN, TU
 flowchart TB
   subgraph JS["React Native (TypeScript)"]
     Screens["Screens<br/>Start · Host · Join · IncomingCall · Call"]
-    Hook["useLocalCall()<br/>callReducer + one subscription per native event"]
+    Hook["useNativeCallEvents()<br/>one subscription per native event"]
+    Store["useCallStore (Zustand)<br/>connection · call · media · notice"]
     Perm["permissions.ts<br/>camera · mic · local network (Android 17)"]
     View["&lt;RTCVideoView streamKind mirror /&gt;"]
   end
@@ -30,7 +31,7 @@ flowchart TB
   end
 
   Screens -- "methods" --> Module
-  Module -- "5 typed events" --> Hook --> Screens
+  Module -- "5 typed events" --> Hook --> Store --> Screens
   Screens --> Perm
   Screens --> View --> Renderer --> Router
   Module --> Server --> Channel
@@ -43,7 +44,8 @@ flowchart TB
 ```
 
 * **JS** holds no networking or media logic. It calls the module's methods and renders the state that the module's
-  events produce. `useLocalCall` subscribes to the five events once and removes all five on unmount.
+  events produce. `useNativeCallEvents` subscribes to the five events once, forwards each to its action in the
+  Zustand store (`useCallStore`), and removes all five on unmount. Screens read the store directly.
 * **LocalCallModule** is the only class JS talks to. Every state change runs on one single-thread executor, so the
   call/connection state machine needs no locks. Each method is a no-op when its precondition doesn't hold (double
   taps, out-of-order calls). Each server or client instance gets a session number, so callbacks from a replaced
@@ -132,5 +134,6 @@ sequenceDiagram
 | Host candidates only (empty ICE server list) | The assignment states that no cloud signaling, STUN or TURN server should be required for the local network demonstration, and that local host ICE candidates should be used. Both phones share a subnet, so their own addresses are enough. The resulting limits are listed in the README | STUN/TURN: only needed across NATs, and excluded by the assignment |
 | One TurboModule with a single worker thread | The assignment lists Native Modules / Native Events for integration. One module owns all call and connection state on one thread, so socket, WebRTC and JS callbacks never race | One module per concern: more surface, and state shared across threads |
 | Typed TurboModule events (`CodegenTypes.EventEmitter`) | Type-checked payloads, and each subscription has `.remove()`. This covers the assignment's requirement to prevent duplicate event listeners | `DeviceEventEmitter`: untyped strings and global listeners |
+| Zustand store for the JS state | One small store with a named action per native event (`onCallState`, `onConnectionState`, …). Screens read the store directly, with no Provider and no state passed down through props, and the actions are plain functions that are easy to follow | Redux Toolkit: the same idea with more setup (slice, store, Provider). `useReducer` in `App`: every screen would need the state passed in as props |
 | `clientId` in `join` | Part of the required reconnection handling: after a Wi-Fi blip the Host may still hold the old, half-open socket. The same `clientId` replaces it instead of getting "busy" | Make the Client wait for the Host's heartbeat timeout (15 s or more) |
 | Camera paused in the background, audio kept alive by a microphone foreground service | For the required background/foreground handling: Android cuts the camera and mic for background apps. The call stays audible and the camera is released while hidden | Camera foreground service: battery and privacy cost for a hidden preview |

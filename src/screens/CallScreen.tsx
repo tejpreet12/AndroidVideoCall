@@ -2,9 +2,7 @@ import React, { useEffect } from 'react';
 import { BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
 import NativeLocalCall from '../../specs/NativeLocalCall';
 import RTCVideoView from '../../specs/RTCVideoViewNativeComponent';
-import { STATUS_LABEL, type State } from '../state/callReducer';
-
-type Props = { state: State };
+import { STATUS_LABEL, useCallStore } from '../state/callStore';
 
 function Control({ label, onPress, danger }: { label: string; onPress(): void; danger?: boolean }) {
   return (
@@ -14,7 +12,8 @@ function Control({ label, onPress, danger }: { label: string; onPress(): void; d
   );
 }
 
-export function CallScreen({ state }: Props) {
+export function CallScreen() {
+  const state = useCallStore();
   const { media } = state;
 
   // Back must not drop the call by accident; End is explicit.

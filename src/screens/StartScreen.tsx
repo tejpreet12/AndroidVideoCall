@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Button, Linking, Text, View } from 'react-native';
 import { ensureLocalNetworkPermission, type PermissionResult } from '../permissions';
-import { NOTICES } from '../state/callReducer';
+import { NOTICES } from '../state/callStore';
 import { common } from './styles';
 
 type Props = { onHost(): void; onJoin(): void };

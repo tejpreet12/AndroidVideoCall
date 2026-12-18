@@ -2,10 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { BackHandler, Button, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import NativeLocalCall from '../../specs/NativeLocalCall';
 import { PermissionNotice, usePermissionGate } from '../components/PermissionNotice';
-import { STATUS_LABEL, type State } from '../state/callReducer';
+import { STATUS_LABEL, useCallStore } from '../state/callStore';
 import { common } from './styles';
 
-type Props = { state: State; onLeave(): void };
+type Props = { onLeave(): void };
 
 const DEFAULT_PORT = 8888;
 
@@ -15,7 +15,8 @@ function parseAddress(text: string): [string, number] {
   return [ip ?? '', port ? Number(port) : DEFAULT_PORT];
 }
 
-export function JoinScreen({ state, onLeave }: Props) {
+export function JoinScreen({ onLeave }: Props) {
+  const state = useCallStore();
   const [typed, setTyped] = useState('');
   const { denied, run, clear } = usePermissionGate();
   const startCall = () => run(() => NativeLocalCall.startVideoCall());

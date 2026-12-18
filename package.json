@@ -11,7 +11,8 @@
   "dependencies": {
     "react": "19.3.0",
     "react-native": "0.88.2",
-    "react-native-safe-area-context": "^5.5.2"
+    "react-native-safe-area-context": "^5.5.2",
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
     "@babel/core": "^7.25.2",

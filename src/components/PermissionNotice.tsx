@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AppState, Button, Linking, Text, View } from 'react-native';
 import { ensureCallPermissions, hasCallPermissions } from '../permissions';
-import { NOTICES } from '../state/callReducer';
+import { NOTICES } from '../state/callStore';
 import { common } from '../screens/styles';
 
 type Denied = 'denied' | 'blocked';
