@@ -9,7 +9,13 @@ import type {
 
 export type ConnectionStatus = 'stopped' | 'waiting' | 'connecting' | 'connected' | 'reconnecting' | 'failed';
 export type CallStatus = 'idle' | 'calling' | 'ringing' | 'connecting' | 'active';
-export type Media = { micEnabled: boolean; cameraEnabled: boolean; frontCamera: boolean; audioInterrupted: boolean };
+export type Media = {
+  micEnabled: boolean;
+  cameraEnabled: boolean;
+  frontCamera: boolean;
+  audioInterrupted: boolean;
+  remoteCameraEnabled: boolean;
+};
 export type State = {
   connection: ConnectionStatus;
   roomId: string | null;
@@ -56,7 +62,7 @@ export const initialState: State = {
   address: null,
   call: 'idle',
   hosts: [],
-  media: { micEnabled: true, cameraEnabled: true, frontCamera: true, audioInterrupted: false },
+  media: { micEnabled: true, cameraEnabled: true, frontCamera: true, audioInterrupted: false, remoteCameraEnabled: true },
   notice: null,
 };
 
@@ -96,6 +102,7 @@ export function callReducer(state: State, action: Action): State {
           cameraEnabled: action.cameraEnabled,
           frontCamera: action.frontCamera,
           audioInterrupted: action.audioInterrupted,
+          remoteCameraEnabled: action.remoteCameraEnabled,
         },
       };
     case 'error':

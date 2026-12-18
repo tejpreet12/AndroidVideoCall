@@ -17,6 +17,9 @@ sealed interface Signal {
   data class Offer(val sdp: String) : Signal
   data class Answer(val sdp: String) : Signal
   data class Ice(val candidate: String, val sdpMid: String?, val sdpMLineIndex: Int) : Signal
+
+  /** Whether the sender is currently sending camera video (off, backgrounded, or no camera = false). */
+  data class Video(val on: Boolean) : Signal
 }
 
 /** One JSON object; JSONObject escapes newlines inside SDP, so the result never contains '\n'. */
@@ -34,6 +37,7 @@ fun Signal.encode(): String {
     Signal.Pong -> o.put("type", "pong")
     is Signal.Offer -> o.put("type", "offer").put("sdp", sdp)
     is Signal.Answer -> o.put("type", "answer").put("sdp", sdp)
+    is Signal.Video -> o.put("type", "video").put("on", on)
     is Signal.Ice -> {
       o.put("type", "ice").put("candidate", candidate).put("sdpMLineIndex", sdpMLineIndex)
       if (sdpMid != null) o.put("sdpMid", sdpMid)
@@ -57,6 +61,7 @@ fun decodeSignal(line: String): Signal? = try {
     "pong" -> Signal.Pong
     "offer" -> Signal.Offer(o.getString("sdp"))
     "answer" -> Signal.Answer(o.getString("sdp"))
+    "video" -> Signal.Video(o.getBoolean("on"))
     "ice" -> Signal.Ice(
       o.getString("candidate"),
       if (o.has("sdpMid") && !o.isNull("sdpMid")) o.getString("sdpMid") else null,

@@ -16,6 +16,7 @@ export type MediaStateEvent = {
   cameraEnabled: boolean;
   frontCamera: boolean;
   audioInterrupted: boolean;
+  remoteCameraEnabled: boolean;
 };
 export type ErrorEvent = { code: string; message: string };
 

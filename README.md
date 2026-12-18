@@ -65,14 +65,14 @@ state change.
 4. **Host rejects / accepts.** *Reject* → phone B shows "Call rejected". Call again → *Accept*.
 5. **Live video and audio both ways.** Each phone shows the other full screen and itself in the corner.
 6. **Camera switching:** *Flip*. **Mute:** *Mute* / *Unmute*. **Camera:** *Camera off* / *Camera on* (the other
-   side sees black and the camera privacy indicator turns off).
+   side shows "Camera is turned off" and the camera privacy indicator turns off).
 7. **Either side ends the call:** *End* on either phone returns both to the connected screen.
 8. **Network drop during a call:** turn Wi-Fi off on one phone. Both show "Connection lost, reconnecting…".
    * Wi-Fi back after about 10 s → the call resumes. The 30 s window counts from the moment the link was lost, and
      rejoining Wi-Fi takes a few seconds.
    * Away for more than 30 s → both show "Connection lost".
 9. **Background / foreground:** press Home during a call. The notification "Video call in progress" appears, audio
-   continues, and the other side's video freezes. Reopen the app → video resumes.
+   continues, and the other side shows "Camera is turned off". Reopen the app → video resumes.
 10. **Permissions denied and granted again:** deny camera/mic → a notice with *Try again*, or *Open settings* after
     "Don't ask again". Grant it in Settings, return, and call again.
 11. **Resources released:** after *End* the camera/mic indicator disappears, and
@@ -117,7 +117,7 @@ Prettier, TypeScript, CLI).
 | `onConnectionState` | `state`: `stopped · waiting · connecting · connected · reconnecting · failed`; optional `roomId`, `address`, `reason` (`no_network · unreachable · busy · connection_lost · client_left · invalid_address`) |
 | `onHostsChanged` | `hosts: {name, host, port}[]` |
 | `onCallState` | `state`: `idle · calling · ringing · connecting · active`; `reason` when idle: `rejected · ended_local · ended_remote · connection_lost · permission · error` |
-| `onMediaState` | `micEnabled, cameraEnabled, frontCamera, audioInterrupted` |
+| `onMediaState` | `micEnabled, cameraEnabled, frontCamera, audioInterrupted, remoteCameraEnabled` |
 | `onError` | `code` (`E_PERMISSION · E_CAMERA · E_WEBRTC · E_NSD · E_SERVER · E_INTERNAL`), `message` |
 
 Video is rendered by `<RTCVideoView streamKind="local" | "remote" mirror />` (`specs/RTCVideoViewNativeComponent.ts`).
@@ -148,7 +148,10 @@ Video is rendered by `<RTCVideoView streamKind="local" | "remote" mirror />` (`s
   that rejoins before the Host noticed the drop.
 
 **App lifecycle and audio**
-* **Background:** the camera stops (the other side keeps the last frame) and audio continues. A foreground service
+* **Camera state is signalled:** a stopped camera sends no frames, so each phone tells the other (`video` message)
+  whenever it stops or starts sending video, and again after every reconnect. The other side then shows "Camera is
+  turned off" instead of a frozen last frame.
+* **Background:** the camera stops and audio continues. A foreground service
   (`microphone` type, with an ongoing notification) keeps the mic alive. It is started only while the app is in
   the foreground, because Android 12+ refuses background starts.
 * **Foreground again:** the camera restarts and audio focus is requested again.
@@ -177,8 +180,8 @@ Video is rendered by `<RTCVideoView streamKind="local" | "remote" mirror />` (`s
 * **One client per Host;** a second device gets "busy".
 * **Signaling is unauthenticated and unencrypted** (plain TCP). Anyone on the LAN who knows the IP can join an empty
   room. Media itself is encrypted by WebRTC (DTLS-SRTP).
-* **Background video:** the camera pauses in the background, so the other side sees a frozen frame. If a call
-  connects while the app is already in the background, the mic-keeping service starts only once the app is
+* **Background video:** the camera pauses in the background (the other side shows "Camera is turned off"). If a
+  call connects while the app is already in the background, the mic-keeping service starts only once the app is
   reopened.
 * **Audio routing:** loudspeaker only. No Bluetooth or wired-headset switching.
 * **Background outside a call:** without a call there is no foreground service, so Android (especially 14+) may

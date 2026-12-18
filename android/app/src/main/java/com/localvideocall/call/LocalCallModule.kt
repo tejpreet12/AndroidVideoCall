@@ -241,7 +241,7 @@ class LocalCallModule(reactContext: ReactApplicationContext) :
         teardownCall()
         setCall("idle", "ended_remote")
       }
-      is Signal.Offer, is Signal.Answer, is Signal.Ice -> call?.handle(signal)
+      is Signal.Offer, is Signal.Answer, is Signal.Ice, is Signal.Video -> call?.handle(signal)
       else -> Unit
     }
   }
@@ -289,12 +289,19 @@ class LocalCallModule(reactContext: ReactApplicationContext) :
       }
     }
 
-    override fun onMediaState(micEnabled: Boolean, cameraEnabled: Boolean, frontCamera: Boolean, audioInterrupted: Boolean) {
+    override fun onMediaState(
+      micEnabled: Boolean,
+      cameraEnabled: Boolean,
+      frontCamera: Boolean,
+      audioInterrupted: Boolean,
+      remoteCameraEnabled: Boolean,
+    ) {
       emitOnMediaState(Arguments.createMap().apply {
         putBoolean("micEnabled", micEnabled)
         putBoolean("cameraEnabled", cameraEnabled)
         putBoolean("frontCamera", frontCamera)
         putBoolean("audioInterrupted", audioInterrupted)
+        putBoolean("remoteCameraEnabled", remoteCameraEnabled)
       })
     }
 

@@ -89,6 +89,7 @@ export function JoinScreen({ state, onLeave }: Props) {
               value={typed}
               onChangeText={setTyped}
               placeholder="192.168.1.23"
+              placeholderTextColor="#9e9e9e"
               autoCapitalize="none"
               autoCorrect={false}
               keyboardType="url"
@@ -109,5 +110,16 @@ export function JoinScreen({ state, onLeave }: Props) {
 const styles = StyleSheet.create({
   list: { flexGrow: 0, maxHeight: 260 },
   host: { paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: '#ccc' },
-  input: { flex: 1, borderWidth: 1, borderColor: '#bbb', borderRadius: 8, paddingHorizontal: 12, height: 44, fontSize: 16 },
+  // Explicit colours: in system dark mode the default text colour is white, invisible on this white screen.
+  input: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: '#bbb',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    height: 44,
+    fontSize: 16,
+    color: '#111',
+    backgroundColor: '#fff',
+  },
 });

@@ -35,6 +35,11 @@ export function CallScreen({ state }: Props) {
   return (
     <View style={styles.screen}>
       <RTCVideoView streamKind="remote" mirror={false} style={StyleSheet.absoluteFill} />
+      {!media.remoteCameraEnabled && (
+        <View style={[StyleSheet.absoluteFill, styles.remoteOff]}>
+          <Text style={styles.remoteOffText}>Camera is turned off</Text>
+        </View>
+      )}
       {media.cameraEnabled ? (
         <RTCVideoView streamKind="local" mirror={media.frontCamera} style={styles.local} />
       ) : (
@@ -60,6 +65,9 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#000' },
   local: { position: 'absolute', top: 16, right: 16, width: 110, height: 150, borderRadius: 8, overflow: 'hidden' },
   cameraOff: { backgroundColor: '#263238', alignItems: 'center', justifyContent: 'center' },
+  // Covers the remote video's frozen last frame while the other side's camera is off.
+  remoteOff: { backgroundColor: '#1c262b', alignItems: 'center', justifyContent: 'center' },
+  remoteOffText: { color: '#cfd8dc', fontSize: 18 },
   cameraOffText: { color: '#fff', fontSize: 13 },
   status: {
     position: 'absolute',

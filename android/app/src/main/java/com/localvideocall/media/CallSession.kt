@@ -41,7 +41,13 @@ class CallSession(
 ) {
   interface Listener {
     fun onConnectionChange(state: PeerConnection.PeerConnectionState)
-    fun onMediaState(micEnabled: Boolean, cameraEnabled: Boolean, frontCamera: Boolean, audioInterrupted: Boolean)
+    fun onMediaState(
+      micEnabled: Boolean,
+      cameraEnabled: Boolean,
+      frontCamera: Boolean,
+      audioInterrupted: Boolean,
+      remoteCameraEnabled: Boolean,
+    )
     fun onError(code: String, message: String)
   }
 
@@ -65,6 +71,8 @@ class CallSession(
   private var audioInterrupted = false
   private var capturing = false
   private var paused = false
+  private var remoteCameraEnabled = true
+  private var sentVideoOn: Boolean? = null // last state told to the peer; null = tell it again
   private var disposed = false
 
   /** Throws if WebRTC can't be set up; the caller tears the call down. */
@@ -127,6 +135,10 @@ class CallSession(
           SessionDescription(SessionDescription.Type.ANSWER, signal.sdp),
         )
       }
+      is Signal.Video -> {
+        remoteCameraEnabled = signal.on
+        reportMedia()
+      }
       is Signal.Ice -> {
         val candidate = IceCandidate(signal.sdpMid ?: "", signal.sdpMLineIndex, signal.candidate)
         if (remoteDescriptionSet) connection.addIceCandidate(candidate) else pendingIce += candidate
@@ -158,6 +170,7 @@ class CallSession(
     track.setEnabled(cameraEnabled)
     // Stop the camera itself (not just the track) so the privacy indicator turns off.
     if (cameraEnabled && !paused) startCapture() else stopCapture()
+    syncVideoState()
     reportMedia()
   }
 
@@ -175,15 +188,17 @@ class CallSession(
     })
   }
 
-  /** App went to the background: stop sending video (the other side sees the last frame). Audio continues. */
+  /** App went to the background: stop sending video (the other side shows "camera off"). Audio continues. */
   fun pauseCapture() {
     paused = true
     stopCapture()
+    syncVideoState()
   }
 
   fun resumeCapture() {
     paused = false
     if (cameraEnabled) startCapture()
+    syncVideoState()
   }
 
   fun setAudioInterrupted(interrupted: Boolean) {
@@ -262,7 +277,19 @@ class CallSession(
     audioTrack?.setEnabled(micEnabled && !audioInterrupted)
   }
 
-  private fun reportMedia() = listener.onMediaState(micEnabled, cameraEnabled, frontCamera, audioInterrupted)
+  private fun reportMedia() =
+    listener.onMediaState(micEnabled, cameraEnabled, frontCamera, audioInterrupted, remoteCameraEnabled)
+
+  /**
+   * A stopped camera sends no frames, so the other side would freeze on the last one. Tell it explicitly whenever
+   * whether we send video changes (and again after every (re)connect, in case a message was lost with the link).
+   */
+  private fun syncVideoState() {
+    val on = videoTrack != null && cameraEnabled && !paused
+    if (on == sentVideoOn) return
+    sentVideoOn = on
+    send(Signal.Video(on))
+  }
 
   /** setLocalDescription() with no argument creates the offer or answer that fits the current state. */
   private fun makeOffer() {
@@ -321,6 +348,10 @@ class CallSession(
     }
 
     override fun onConnectionChange(newState: PeerConnection.PeerConnectionState) = post {
+      if (newState == PeerConnection.PeerConnectionState.CONNECTED) {
+        sentVideoOn = null
+        syncVideoState()
+      }
       listener.onConnectionChange(newState)
     }
 
