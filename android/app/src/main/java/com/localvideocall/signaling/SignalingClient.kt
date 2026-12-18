@@ -64,6 +64,12 @@ class SignalingClient(
     return ch.send(signal)
   }
 
+  /** [disconnect] and stop the worker thread; the instance can't be used again. */
+  fun close() {
+    disconnect()
+    worker.shutdownNow()
+  }
+
   /** Idempotent and silent. */
   fun disconnect() {
     val old = synchronized(lock) {
