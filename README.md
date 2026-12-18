@@ -94,9 +94,11 @@ printf '{"type":"join","clientId":"pc"}\n' | nc localhost 8888   # → {"type":"
 | `react-native-safe-area-context` | ^5.5.2 | safe-area insets (from the React Native template) |
 | `zustand` | ^5.1.0 | app state: one store updated by the native events, read by the screens |
 | `io.github.webrtc-sdk:android` | 150.7871.10 | prebuilt Google libwebrtc (PeerConnection, camera capturer, audio device module) |
+| `androidx.core` | comes with React Native | `NotificationCompat` for the ongoing-call notification |
 | Android SDK | — | `NsdManager` (discovery), `java.net` sockets (signaling), `AudioManager`, foreground service |
 
-There are no other runtime dependencies. Dev dependencies are the React Native template's (Babel, ESLint,
+There are no other runtime dependencies; `androidx.core` is not added separately because React Native already
+includes it. Dev dependencies are the React Native template's (Babel, ESLint,
 Prettier, TypeScript, CLI).
 
 ## Native API (`specs/NativeLocalCall.ts`)
