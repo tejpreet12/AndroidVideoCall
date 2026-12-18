@@ -193,13 +193,13 @@ Video is rendered by `<RTCVideoView streamKind="local" | "remote" mirror />` (`s
   call while the Host is hidden does not ring or notify. Keep both apps open until the call starts.
 * **Hotspot without internet:** the Client binds its signaling socket to the network whose subnet contains the
   Host, so a hotspot with mobile data off still works when the Client has mobile data on. WebRTC chooses its own
-  network for media. Host-as-hotspot media is the scenario most worth checking on real phones.
+  network for media.
 * **NSD:** uses `resolveService`, which is deprecated on API 34+ but still works. I left a note in `NsdHelper.kt`
   to move to `registerServiceInfoCallback` once minSdk reaches 34.
 * **Release signing:** the APK is signed with the debug keystore.
-* **No automated tests yet.** I verified this version manually. I tested the signaling protocol, reconnection, discovery fallbacks and the Host side of call
-  setup on an emulator, using small Python scripts as the other phone. Two-device media, background and
-  network-loss behaviour need a run on two phones (see *Testing on two phones*).
+* **No automated tests yet.** I tested this version manually on two Android phones, using the scenarios under
+  *Testing on two phones*. I also tested the signaling protocol and reconnection on an emulator, with small Python
+  scripts acting as the other phone.
 
 ## Project layout
 
