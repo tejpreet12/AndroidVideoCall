@@ -13,6 +13,7 @@ import com.localvideocall.discovery.NsdHelper
 import com.localvideocall.media.AudioController
 import com.localvideocall.media.CallService
 import com.localvideocall.media.CallSession
+import com.localvideocall.net.LanNetwork
 import com.localvideocall.net.LocalIp
 import com.localvideocall.signaling.RoomId
 import com.localvideocall.signaling.Signal
@@ -106,6 +107,8 @@ class LocalCallModule(reactContext: ReactApplicationContext) :
   private inner class ServerEvents(private val mySession: Int) : SignalingServer.Listener {
     override fun onClientJoined(rejoin: Boolean) = onWorker(mySession) {
       linkUp = true
+      // A rejoin means the Client lost its link; it has already given up "Calling…", so stop ringing here too.
+      if (rejoin && callState == "ringing") setCall("idle", "connection_lost")
       if (inCall()) reportCallLink() else emitConnection("connected")
     }
 
@@ -133,7 +136,9 @@ class LocalCallModule(reactContext: ReactApplicationContext) :
       return@onWorker
     }
     leaveCurrentRole()
-    val c = SignalingClient(clientId, ClientEvents(++session))
+    val c = SignalingClient(clientId, ClientEvents(++session), prepareSocket = { socket, target ->
+      LanNetwork.bind(reactApplicationContext, socket, target)
+    })
     client = c
     role = Role.CLIENT
     address = "$host:$p"
@@ -260,6 +265,7 @@ class LocalCallModule(reactContext: ReactApplicationContext) :
     // while we were hidden, onHostResume starts it instead.
     if (reactApplicationContext.lifecycleState == LifecycleState.RESUMED) CallService.start(reactApplicationContext)
     setCall("connecting")
+    mediaDown = true // not up until the first CONNECTED; keeps reportCallLink() from clearing the setup bound
     startLossTimer() // also bounds "Connecting…": no media within the window ends the call
     return true
   }
@@ -332,12 +338,13 @@ class LocalCallModule(reactContext: ReactApplicationContext) :
     lossTimer = null
     if (!inCall()) return
     Log.i(TAG, "call did not (re)connect within ${LOSS_WINDOW_S}s")
-    endCallLocally("connection_lost")
+    // Link state first: a later "connected" would clear the call's "Connection lost" notice in JS.
     when (role) {
       Role.HOST -> emitConnection(if (linkUp) "connected" else "waiting")
       Role.CLIENT -> emitConnection(if (linkUp) "connected" else "reconnecting")
       Role.NONE -> Unit
     }
+    endCallLocally("connection_lost")
   }
 
   /** Ends any call in progress from our side (best-effort End to the peer). */
@@ -383,16 +390,25 @@ class LocalCallModule(reactContext: ReactApplicationContext) :
 
   override fun onHostPause() = onWorker { call?.pauseCapture() }
 
-  override fun onHostDestroy() = Unit
+  /** The activity is gone (app closed or swiped away): the call service would otherwise keep a hidden call alive. */
+  override fun onHostDestroy() = onWorker(::closeEverything)
 
   override fun invalidate() {
     reactApplicationContext.removeLifecycleEventListener(this)
-    onWorker {
-      leaveCurrentRole()
-      nsd.stopDiscovery()
+    // Tear down synchronously while the worker still accepts tasks (WebRTC reports CLOSED during dispose).
+    try {
+      worker.submit(Runnable { guarded(::closeEverything) }).get(TEARDOWN_TIMEOUT_S, TimeUnit.SECONDS)
+    } catch (e: Exception) {
+      Log.w(TAG, "teardown did not finish", e)
     }
-    worker.shutdown() // runs the teardown above, then stops
+    worker.shutdown()
     super.invalidate()
+  }
+
+  /** End any call and stop hosting, joining and discovery. */
+  private fun closeEverything() {
+    leaveCurrentRole()
+    nsd.stopDiscovery()
   }
 
   // ---- Helpers ----
@@ -472,5 +488,6 @@ class LocalCallModule(reactContext: ReactApplicationContext) :
     private const val TAG = "LocalCall"
     private const val PREFERRED_PORT = 8888
     private const val LOSS_WINDOW_S = 30L
+    private const val TEARDOWN_TIMEOUT_S = 5L
   }
 }

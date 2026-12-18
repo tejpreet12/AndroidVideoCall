@@ -20,6 +20,8 @@ class SignalingClient(
   private val connectTimeoutMs: Int = 5_000,
   private val retryWindowMs: Long = 30_000,
   private val pingIntervalMs: Long = 5_000,
+  /** Called on the unconnected socket before connect (Android binds it to the LAN network here). */
+  private val prepareSocket: (Socket, String) -> Unit = { _, _ -> },
 ) {
   interface Listener {
     fun onConnected(roomId: String, reconnected: Boolean)
@@ -85,6 +87,7 @@ class SignalingClient(
     val addr = synchronized(lock) { if (gen != generation) null else target } ?: return
     val socket = Socket()
     val ch = try {
+      prepareSocket(socket, addr.hostString)
       // Resolve here, on the worker thread: InetSocketAddress(host, port) may do DNS.
       socket.connect(InetSocketAddress(addr.hostString, addr.port), connectTimeoutMs)
       socket.tcpNoDelay = true

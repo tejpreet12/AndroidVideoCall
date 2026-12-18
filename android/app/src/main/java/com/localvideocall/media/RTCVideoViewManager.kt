@@ -23,6 +23,8 @@ class RTCVideoViewManager : SimpleViewManager<SurfaceViewRenderer>(), RTCVideoVi
     init(VideoRouter.egl.eglBaseContext, null)
     setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
     setEnableHardwareScaler(true)
+    // Only the call screen shows video: without this the screen times out, the activity pauses and the camera stops.
+    keepScreenOn = true
   }
 
   override fun setStreamKind(view: SurfaceViewRenderer, value: String?) {

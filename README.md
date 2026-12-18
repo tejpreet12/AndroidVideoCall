@@ -66,7 +66,8 @@ The scenarios from the brief, in order. `adb logcat -s LocalCall` shows every co
    side sees black and the camera privacy indicator turns off).
 7. **Either side ends the call:** *End* on either phone returns both to the connected screen.
 8. **Network drop during a call:** turn Wi-Fi off on one phone. Both show "Connection lost, reconnecting…".
-   * Wi-Fi back within 30 s → the call resumes.
+   * Wi-Fi back after about 10 s → the call resumes. The 30 s window counts from the moment the link was lost, and
+     rejoining Wi-Fi takes a few seconds.
    * Away for more than 30 s → both show "Connection lost".
 9. **Background / foreground:** press Home during a call. The notification "Video call in progress" appears, audio
    continues, and the other side's video freezes. Reopen the app → video resumes.
@@ -136,10 +137,13 @@ Video is rendered by `<RTCVideoView streamKind="local" | "remote" mirror />` (`s
 **During a call**
 * The status shows "Connected" only when both the signaling link and the media path are up. Otherwise it shows
   "reconnecting" and a **30 s** loss timer starts. The same timer bounds "Connecting…".
-* When the Client's link comes back, or the media path fails while signaling still works, the Client sends an
-  **ICE restart** offer. This also handles a phone that rejoins Wi-Fi with a new IP.
+* The Client (the caller) sends an **ICE restart** offer when its link comes back while media is down, or when
+  media fails while signaling still works. That also covers a phone that rejoins Wi-Fi with a new IP, and an offer
+  or answer lost with the link: re-offering is allowed while an earlier offer is still pending, and stale answers
+  are ignored.
 * If nothing recovers within 30 s, both sides end the call with "Connection lost".
-* Losing the link while still "Calling…" or ringing cancels the attempt on both sides.
+* Losing the link while still "Calling…" or ringing cancels the attempt on both sides. That includes a Client
+  that rejoins before the Host noticed the drop.
 
 **App lifecycle and audio**
 * **Background:** the camera stops (the other side keeps the last frame) and audio continues. A foreground service
@@ -155,7 +159,10 @@ Video is rendered by `<RTCVideoView streamKind="local" | "remote" mirror />` (`s
 * Ending a call disposes, in order: video sinks, camera capturer, PeerConnection, tracks, sources, texture helper,
   factory, then the audio device module. It also stops the foreground service and the loss timer, and restores the
   audio mode and speaker.
-* A JS reload or app destroy (`invalidate`) does the same and closes sockets and NSD.
+* **Closing the app** (back from the start screen, or swiping it away from recents) ends any call and stops
+  hosting, joining and discovery. A JS reload (`invalidate`) does the same synchronously, before the module's
+  worker thread stops.
+* The screen stays on while the call screen is shown, so the screen timeout can't pause the camera mid-call.
 * JS subscribes to each native event exactly once (`useLocalCall`), and every subscription is removed on unmount.
 
 ## Known limitations and unresolved issues
@@ -172,6 +179,12 @@ Video is rendered by `<RTCVideoView streamKind="local" | "remote" mirror />` (`s
   connects while the app is already in the background, the mic-keeping service starts only once the app is
   reopened.
 * **Audio routing:** loudspeaker only. No Bluetooth or wired-headset switching.
+* **Background outside a call:** without a call there is no foreground service, so Android (especially 14+) may
+  freeze a hidden app. A backgrounded Host or Client can then lose the link within about a minute, and an incoming
+  call while the Host is hidden does not ring or notify. Keep both apps open until the call starts.
+* **Hotspot without internet:** the Client binds its signaling socket to the network whose subnet contains the
+  Host, so a hotspot with mobile data off still works when the Client has mobile data on. WebRTC chooses its own
+  network for media. Host-as-hotspot media is the scenario most worth checking on real phones.
 * **NSD:** uses `resolveService`, which is deprecated on API 34+ but still works. Marked `shortcut:` in
   `NsdHelper.kt`.
 * **Release signing:** the APK is signed with the debug keystore.

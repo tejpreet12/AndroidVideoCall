@@ -10,7 +10,6 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
-import androidx.core.content.ContextCompat
 import com.localvideocall.MainActivity
 
 /**
@@ -59,10 +58,12 @@ class CallService : Service() {
     private const val CHANNEL_ID = "call"
     private const val NOTIFICATION_ID = 1
 
+    /** Call only while the app is in the foreground. startService (not startForegroundService) sets no
+     *  "must call startForeground in time" deadline, so a stop that wins the race can't crash the app. */
     fun start(context: Context) {
       try {
-        ContextCompat.startForegroundService(context, Intent(context, CallService::class.java))
-      } catch (e: RuntimeException) { // ForegroundServiceStartNotAllowedException / IllegalStateException
+        context.startService(Intent(context, CallService::class.java))
+      } catch (e: RuntimeException) { // IllegalStateException if Android already considers us backgrounded
         Log.w(TAG, "could not start the call service", e)
       }
     }

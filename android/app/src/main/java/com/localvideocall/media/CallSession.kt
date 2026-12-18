@@ -23,6 +23,7 @@ import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
 import org.webrtc.audio.JavaAudioDeviceModule
 import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * One call's WebRTC objects: camera + mic tracks, the peer connection, and offer/answer/ICE handling.
@@ -118,10 +119,14 @@ class CallSession(
         },
         SessionDescription(SessionDescription.Type.OFFER, signal.sdp),
       )
-      is Signal.Answer -> connection.setRemoteDescription(
-        sdpObserver { remoteDescriptionReady() },
-        SessionDescription(SessionDescription.Type.ANSWER, signal.sdp),
-      )
+      is Signal.Answer -> {
+        // An answer to an offer we already replaced (re-offer after a lost link) would fail; ignore it.
+        if (connection.signalingState() != PeerConnection.SignalingState.HAVE_LOCAL_OFFER) return
+        connection.setRemoteDescription(
+          sdpObserver { remoteDescriptionReady() },
+          SessionDescription(SessionDescription.Type.ANSWER, signal.sdp),
+        )
+      }
       is Signal.Ice -> {
         val candidate = IceCandidate(signal.sdpMid ?: "", signal.sdpMLineIndex, signal.candidate)
         if (remoteDescriptionSet) connection.addIceCandidate(candidate) else pendingIce += candidate
@@ -130,10 +135,13 @@ class CallSession(
     }
   }
 
-  /** Caller only: new ICE credentials, so both sides gather and pair again (after a network change). */
+  /**
+   * Caller only: new ICE credentials, so both sides gather and pair again (after a network change). Also re-offers
+   * when an earlier offer or its answer was lost with the link (state still HAVE_LOCAL_OFFER).
+   */
   fun restartIce() {
     val connection = pc ?: return
-    if (!isCaller || connection.signalingState() != PeerConnection.SignalingState.STABLE) return
+    if (!isCaller) return
     connection.restartIce()
     makeOffer()
   }
@@ -156,14 +164,13 @@ class CallSession(
   fun switchCamera() {
     val cam = capturer ?: return
     cam.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
-      override fun onCameraSwitchDone(isFrontCamera: Boolean) = worker.execute {
-        if (disposed) return@execute
+      override fun onCameraSwitchDone(isFrontCamera: Boolean) = post {
         frontCamera = isFrontCamera
         reportMedia()
       }
 
-      override fun onCameraSwitchError(error: String) = worker.execute {
-        if (!disposed) listener.onError("E_CAMERA", "Could not switch camera: $error")
+      override fun onCameraSwitchError(error: String) = post {
+        listener.onError("E_CAMERA", "Could not switch camera: $error")
       }
     })
   }
@@ -278,19 +285,29 @@ class CallSession(
 
   private fun sdpObserver(onSet: () -> Unit) = object : SdpObserver {
     override fun onCreateSuccess(description: SessionDescription?) = Unit
-    override fun onSetSuccess() = worker.execute { if (!disposed) onSet() }
+    override fun onSetSuccess() = post(onSet)
     override fun onCreateFailure(error: String?) = fail("create", error)
     override fun onSetFailure(error: String?) = fail("set", error)
   }
 
-  private fun fail(step: String, error: String?) = worker.execute {
-    if (!disposed) listener.onError("E_WEBRTC", "Session description $step failed: $error")
+  private fun fail(step: String, error: String?) = post {
+    listener.onError("E_WEBRTC", "Session description $step failed: $error")
+  }
+
+  /**
+   * Hands a WebRTC/camera callback (they arrive on WebRTC's threads) to the worker. Dropped after dispose, and when
+   * the module has shut the worker down: throwing back into a native callback would abort the process.
+   */
+  private fun post(block: () -> Unit) {
+    try {
+      worker.execute { if (!disposed) block() }
+    } catch (e: RejectedExecutionException) {
+      // module torn down
+    }
   }
 
   private val cameraEvents = object : CameraVideoCapturer.CameraEventsHandler {
-    override fun onCameraError(error: String) = worker.execute {
-      if (!disposed) listener.onError("E_CAMERA", error)
-    }
+    override fun onCameraError(error: String) = post { listener.onError("E_CAMERA", error) }
     override fun onCameraDisconnected() = Unit
     override fun onCameraFreezed(error: String) = Unit
     override fun onCameraOpening(cameraName: String) = Unit
@@ -299,17 +316,17 @@ class CallSession(
   }
 
   private val observer = object : PeerConnection.Observer {
-    override fun onIceCandidate(candidate: IceCandidate) = worker.execute {
-      if (!disposed) send(Signal.Ice(candidate.sdp, candidate.sdpMid, candidate.sdpMLineIndex))
+    override fun onIceCandidate(candidate: IceCandidate) = post {
+      send(Signal.Ice(candidate.sdp, candidate.sdpMid, candidate.sdpMLineIndex))
     }
 
-    override fun onConnectionChange(newState: PeerConnection.PeerConnectionState) = worker.execute {
-      if (!disposed) listener.onConnectionChange(newState)
+    override fun onConnectionChange(newState: PeerConnection.PeerConnectionState) = post {
+      listener.onConnectionChange(newState)
     }
 
     override fun onTrack(transceiver: RtpTransceiver) {
       val track = transceiver.receiver.track() // read now: the receiver may be gone once the worker runs
-      worker.execute { if (!disposed && track is VideoTrack) VideoRouter.setTrack("remote", track) }
+      post { if (track is VideoTrack) VideoRouter.setTrack("remote", track) }
     }
 
     override fun onSignalingChange(state: PeerConnection.SignalingState) = Unit
