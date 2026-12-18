@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { BackHandler, Button, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import NativeLocalCall from '../../specs/NativeLocalCall';
+import { PermissionNotice, usePermissionGate } from '../components/PermissionNotice';
 import { STATUS_LABEL, type State } from '../state/callReducer';
 import { common } from './styles';
 
@@ -16,6 +17,8 @@ function parseAddress(text: string): [string, number] {
 
 export function JoinScreen({ state, onLeave }: Props) {
   const [typed, setTyped] = useState('');
+  const { denied, run, clear } = usePermissionGate();
+  const startCall = () => run(() => NativeLocalCall.startVideoCall());
 
   useEffect(() => {
     NativeLocalCall.startDiscovery();
@@ -47,8 +50,16 @@ export function JoinScreen({ state, onLeave }: Props) {
             <Text style={common.roomId}>{state.roomId}</Text>
             <Text style={common.value}>{state.address}</Text>
           </View>
+          {denied && <PermissionNotice result={denied} onRetry={startCall} onGranted={clear} />}
           <View style={common.spacer} />
-          <Button title="Call" disabled={state.connection !== 'connected'} onPress={() => NativeLocalCall.startVideoCall()} />
+          {state.call === 'calling' ? (
+            <>
+              <Text style={common.status}>Calling…</Text>
+              <Button title="Cancel" color="#d32f2f" onPress={() => NativeLocalCall.endCall()} />
+            </>
+          ) : (
+            <Button title="Call" disabled={state.connection !== 'connected'} onPress={startCall} />
+          )}
           <Button title="Disconnect" color="#757575" onPress={() => NativeLocalCall.disconnect()} />
         </>
       ) : (

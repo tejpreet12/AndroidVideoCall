@@ -10,4 +10,5 @@ export const common = StyleSheet.create({
   notice: { backgroundColor: '#fdecea', color: '#b71c1c', padding: 12, borderRadius: 8, fontSize: 15 },
   row: { flexDirection: 'row', gap: 12, alignItems: 'center' },
   spacer: { flex: 1 },
+  gap: { gap: 12 },
 });

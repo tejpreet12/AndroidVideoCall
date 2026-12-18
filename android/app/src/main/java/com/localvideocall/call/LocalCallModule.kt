@@ -1,11 +1,15 @@
 package com.localvideocall.call
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.util.Log
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.localvideocall.NativeLocalCallSpec
 import com.localvideocall.discovery.NsdHelper
+import com.localvideocall.media.AudioController
+import com.localvideocall.media.CallSession
 import com.localvideocall.net.LocalIp
 import com.localvideocall.signaling.RoomId
 import com.localvideocall.signaling.Signal
@@ -14,6 +18,7 @@ import com.localvideocall.signaling.SignalingServer
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.Executors
+import org.webrtc.PeerConnection
 
 /**
  * The only class JS talks to. Every state change runs on [worker], so no locks are needed here; every method is a
@@ -40,6 +45,11 @@ class LocalCallModule(reactContext: ReactApplicationContext) : NativeLocalCallSp
   private var session = 0 // bumped whenever a server or client is replaced; stale callbacks compare against it
   private var roomId: String? = null
   private var address: String? = null
+  private var callState = "idle" // idle | calling | ringing | connecting | active
+  private var call: CallSession? = null
+  private val audio by lazy {
+    AudioController(reactApplicationContext) { interrupted -> onWorker { call?.setAudioInterrupted(interrupted) } }
+  }
 
   // ---- Host ----
 
@@ -86,6 +96,7 @@ class LocalCallModule(reactContext: ReactApplicationContext) : NativeLocalCallSp
     }
 
     override fun onClientLeft(reason: String) = onWorker(mySession) {
+      if (callState == "ringing") setCall("idle", "ended_remote")
       emitConnection("waiting", reason = "client_left")
     }
 
@@ -129,6 +140,7 @@ class LocalCallModule(reactContext: ReactApplicationContext) : NativeLocalCallSp
     override fun onReconnecting() = onWorker(mySession) { emitConnection("reconnecting") }
 
     override fun onDisconnected(reason: String) = onWorker(mySession) {
+      endCallLocally("connection_lost")
       leaveCurrentRole()
       emitConnection("failed", reason = reason)
     }
@@ -136,19 +148,145 @@ class LocalCallModule(reactContext: ReactApplicationContext) : NativeLocalCallSp
     override fun onSignal(signal: Signal) = onWorker(mySession) { handleSignal(signal) }
   }
 
-  // ---- Call (Task 5) ----
+  // ---- Call ----
 
-  private fun handleSignal(signal: Signal) {
-    Log.d(TAG, "signal ${signal.javaClass.simpleName} (call handling arrives in Task 5)")
+  override fun startVideoCall() = onWorker {
+    if (role != Role.CLIENT || callState != "idle") return@onWorker
+    if (sendSignal(Signal.Call)) setCall("calling")
   }
 
-  override fun startVideoCall() {}
-  override fun acceptCall() {}
-  override fun rejectCall() {}
-  override fun endCall() {}
-  override fun switchCamera() {}
-  override fun toggleMicrophone() {}
-  override fun toggleCamera() {}
+  override fun acceptCall() = onWorker {
+    if (role != Role.HOST || callState != "ringing") return@onWorker
+    if (!hasCallPermissions()) {
+      sendSignal(Signal.Reject)
+      refuseForPermissions()
+      return@onWorker
+    }
+    // Ready to receive the offer before telling the caller to send it.
+    if (beginCall(isCaller = false)) sendSignal(Signal.Accept)
+  }
+
+  override fun rejectCall() = onWorker {
+    if (role != Role.HOST || callState != "ringing") return@onWorker
+    sendSignal(Signal.Reject)
+    setCall("idle")
+  }
+
+  override fun endCall() = onWorker {
+    when (callState) {
+      "ringing" -> {
+        sendSignal(Signal.Reject)
+        setCall("idle")
+      }
+      "calling", "connecting", "active" -> {
+        sendSignal(Signal.End)
+        teardownCall()
+        setCall("idle", "ended_local")
+      }
+    }
+  }
+
+  override fun switchCamera() = onWorker { call?.switchCamera() }
+
+  override fun toggleMicrophone() = onWorker { call?.toggleMicrophone() }
+
+  override fun toggleCamera() = onWorker { call?.toggleCamera() }
+
+  private fun handleSignal(signal: Signal) {
+    when (signal) {
+      Signal.Call -> if (role == Role.HOST && callState == "idle") setCall("ringing")
+      Signal.Accept -> if (role == Role.CLIENT && callState == "calling") {
+        if (hasCallPermissions()) {
+          beginCall(isCaller = true)
+        } else {
+          sendSignal(Signal.End)
+          refuseForPermissions()
+        }
+      }
+      Signal.Reject -> if (role == Role.CLIENT && callState == "calling") setCall("idle", "rejected")
+      Signal.End -> if (callState != "idle") {
+        teardownCall()
+        setCall("idle", "ended_remote")
+      }
+      is Signal.Offer, is Signal.Answer, is Signal.Ice -> call?.handle(signal)
+      else -> Unit
+    }
+  }
+
+  /** Creates the WebRTC session and starts camera, mic and call audio. False (and call over) if WebRTC fails. */
+  private fun beginCall(isCaller: Boolean): Boolean {
+    val session = CallSession(reactApplicationContext, isCaller, ::sendSignal, CallEvents(), worker)
+    call = session
+    try {
+      session.start()
+    } catch (e: Exception) {
+      Log.e(TAG, "could not start the call", e)
+      emitError("E_WEBRTC", "Could not start the call: ${e.message}")
+      sendSignal(Signal.End)
+      teardownCall()
+      setCall("idle", "error")
+      return false
+    }
+    audio.start()
+    setCall("connecting")
+    return true
+  }
+
+  private inner class CallEvents : CallSession.Listener {
+    override fun onConnectionChange(state: PeerConnection.PeerConnectionState) {
+      Log.i(TAG, "peer connection $state")
+      if (state == PeerConnection.PeerConnectionState.CONNECTED && callState == "connecting") setCall("active")
+    }
+
+    override fun onMediaState(micEnabled: Boolean, cameraEnabled: Boolean, frontCamera: Boolean, audioInterrupted: Boolean) {
+      emitOnMediaState(Arguments.createMap().apply {
+        putBoolean("micEnabled", micEnabled)
+        putBoolean("cameraEnabled", cameraEnabled)
+        putBoolean("frontCamera", frontCamera)
+        putBoolean("audioInterrupted", audioInterrupted)
+      })
+    }
+
+    override fun onError(code: String, message: String) = emitError(code, message)
+  }
+
+  private fun teardownCall() {
+    call?.dispose()
+    call = null
+    audio.stop()
+  }
+
+  /** Ends any call in progress from our side (best-effort End to the peer). */
+  private fun endCallLocally(reason: String) {
+    if (callState == "idle") return
+    sendSignal(Signal.End)
+    teardownCall()
+    setCall("idle", reason)
+  }
+
+  private fun refuseForPermissions() {
+    emitError("E_PERMISSION", "Camera and microphone permission are required")
+    setCall("idle", "permission")
+  }
+
+  private fun hasCallPermissions() = listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO).all {
+    reactApplicationContext.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
+  }
+
+  private fun sendSignal(signal: Signal): Boolean = when (role) {
+    Role.HOST -> server?.send(signal) ?: false
+    Role.CLIENT -> client?.send(signal) ?: false
+    Role.NONE -> false
+  }
+
+  private fun setCall(state: String, reason: String? = null) {
+    callState = state
+    Log.i(TAG, "call $state${reason?.let { " ($it)" } ?: ""}")
+    emitOnCallState(Arguments.createMap().apply {
+      putString("state", state)
+      reason?.let { putString("reason", it) }
+    })
+  }
 
   // ---- Lifecycle ----
 
@@ -165,6 +303,7 @@ class LocalCallModule(reactContext: ReactApplicationContext) : NativeLocalCallSp
 
   /** Stops whatever we were (server + NSD, or client) and forgets its state. */
   private fun leaveCurrentRole() {
+    endCallLocally("ended_local")
     session++
     server?.stop()
     server = null
