@@ -1,7 +1,7 @@
 // Temporary dev screen (Task 1): proves the TurboModule, its events and the native view are wired.
 // Replaced by the real screens in Task 4.
 import React, { useEffect, useState } from 'react';
-import { Button, StyleSheet, Text, View } from 'react-native';
+import { Button, StyleSheet, Text } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import NativeLocalCall from './specs/NativeLocalCall';
 import RTCVideoView from './specs/RTCVideoViewNativeComponent';
